@@ -26,6 +26,7 @@
 //   /clear          clear agy conversation and start a new Pi session
 //   /rename         alias for /name (set session display name and sync to agy)
 
+import { AgyAccountTracker } from "./lib/account-switch.ts";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -1380,6 +1381,33 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
   let widgetScanInFlight = false;
   let widgetScanQueued = false;
   let agyAgentActive = false;
+  const accountTracker = new AgyAccountTracker();
+  let accountSwitchInFlight = false;
+
+  async function reconcileAccountSwitch(ctx: ExtensionContext): Promise<boolean> {
+    if (accountSwitchInFlight || agyAgentActive || hasRunningSubagent()) return false;
+    const provider = probeCtx(() => ctx.model?.provider);
+    if (provider.stale || provider.value !== "antigravity") return false;
+    const switched = await accountTracker.detectSwitch();
+    if (!switched) return false;
+    accountSwitchInFlight = true;
+    try {
+      const previousConversationId = await captureActiveConversationId();
+      await runAntigravity(runtime, service.reset);
+      detachConversationMetadata(previousConversationId);
+      appendConversationReset(ctx);
+      accountTracker.acknowledge(switched.nextId);
+      triggerUsagePrewarm(ctx);
+      const label = switched.nextEmail ?? switched.nextId;
+      ctx.ui.notify(
+        `antigravity: switched account (${label}); driver restarted cleanly (Pi history preserved).`,
+        "info",
+      );
+      return true;
+    } finally {
+      accountSwitchInFlight = false;
+    }
+  }
   let widgetPollTimer: ReturnType<typeof setInterval> | undefined;
   const WIDGET_POLL_MS = 2_000;
 
@@ -2208,9 +2236,12 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
     console.error("pi-agy: background model refresh failed", error);
   });
 
-  pi.on("before_agent_start", (event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
     const provider = probeCtx(() => ctx.model?.provider);
     if (!provider.stale) syncWrapperToolActivation(provider.value);
+    if (!provider.stale && provider.value === "antigravity") {
+      await reconcileAccountSwitch(ctx);
+    }
     captureSkills(event.systemPromptOptions?.skills);
     refreshSkillTools();
   });
@@ -2424,6 +2455,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
       updateAgyTasksWidget();
     }
     await persistConversationState(ctx);
+    await reconcileAccountSwitch(ctx);
     if (currentCache.source === "fallback") {
       const acpModels = await getWarmAcpDiscoveredModels();
       if (acpModels?.length) {
@@ -2533,6 +2565,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (event, ctx: ExtensionContext) => {
     activeSessionCtx = ctx;
+    void accountTracker.syncBaseline();
     const entriesProbe = probeCtx(() =>
       typeof ctx.sessionManager.getEntries === "function"
         ? ctx.sessionManager.getEntries()
@@ -3629,6 +3662,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
       setAgyArtifactsWidget(0);
       renderAgyStatusWidget(true);
       appendConversationReset(ctx);
+      void accountTracker.syncBaseline();
       ctx.ui.notify("antigravity: conversation reset; next turn starts fresh.", "info");
     },
   });
