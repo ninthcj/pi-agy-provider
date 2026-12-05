@@ -16,8 +16,11 @@ export interface AgyAccountSwitchEvent {
   nextEmail?: string;
 }
 
-export function defaultAgyOauthTokenPath(): string {
-  return path.join(homedir(), ".gemini", "jetski-standalone-oauth-token");
+export function defaultAgyOauthTokenPaths(): string[] {
+  return [
+    path.join(homedir(), ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+    path.join(homedir(), ".gemini", "jetski-standalone-oauth-token"),
+  ];
 }
 
 function decodeJwtPayload(jwt: string): Record<string, unknown> | undefined {
@@ -39,39 +42,48 @@ function decodeJwtPayload(jwt: string): Record<string, unknown> | undefined {
  * Returns `undefined` on missing/partial/unreadable files (fail-safe).
  */
 export async function readAgyAccountFingerprint(
-  tokenPath = defaultAgyOauthTokenPath(),
+  tokenPaths: string | string[] = defaultAgyOauthTokenPaths(),
 ): Promise<AgyAccountFingerprint | undefined> {
-  let raw: string;
-  try {
-    raw = await readFile(tokenPath, "utf8");
-  } catch {
-    return undefined;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const obj = parsed as Record<string, unknown>;
-  if (typeof obj.id_token === "string" && obj.id_token.length > 0) {
-    const claims = decodeJwtPayload(obj.id_token);
-    const sub = typeof claims?.sub === "string" && claims.sub.length > 0 ? claims.sub : undefined;
-    const email = typeof claims?.email === "string" && claims.email.length > 0 ? claims.email : undefined;
-    if (sub) return { id: `sub:${sub}`, ...(email ? { email } : {}) };
-  }
-  const token = obj.token;
-  if (token && typeof token === "object" && !Array.isArray(token)) {
-    const refresh = (token as Record<string, unknown>).refresh_token;
-    if (typeof refresh === "string" && refresh.length > 0) {
-      const digest = createHash("sha256").update(refresh).digest("hex").slice(0, 16);
-      return { id: `rt:${digest}` };
+  const paths = Array.isArray(tokenPaths) ? tokenPaths : [tokenPaths];
+  const ids: string[] = [];
+  let email: string | undefined;
+  for (const tokenPath of paths) {
+    let raw: string;
+    try {
+      raw = await readFile(tokenPath, "utf8");
+    } catch {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.id_token === "string" && obj.id_token.length > 0) {
+      const claims = decodeJwtPayload(obj.id_token);
+      const sub = typeof claims?.sub === "string" && claims.sub.length > 0 ? claims.sub : undefined;
+      if (!email && typeof claims?.email === "string" && claims.email.length > 0) {
+        email = claims.email;
+      }
+      if (sub) {
+        ids.push(`sub:${sub}`);
+        continue;
+      }
+    }
+    const token = obj.token;
+    if (token && typeof token === "object" && !Array.isArray(token)) {
+      const refresh = (token as Record<string, unknown>).refresh_token;
+      if (typeof refresh === "string" && refresh.length > 0) {
+        const digest = createHash("sha256").update(refresh).digest("hex").slice(0, 16);
+        ids.push(`rt:${digest}`);
+      }
     }
   }
-  return undefined;
+  if (ids.length === 0) return undefined;
+  return { id: ids.join("|"), ...(email ? { email } : {}) };
 }
 
 /**
@@ -80,10 +92,10 @@ export async function readAgyAccountFingerprint(
  */
 export class AgyAccountTracker {
   #boundId: string | undefined;
-  readonly #tokenPath: string;
+  readonly #tokenPaths: string[];
 
-  constructor(tokenPath = defaultAgyOauthTokenPath()) {
-    this.#tokenPath = tokenPath;
+  constructor(tokenPaths: string | string[] = defaultAgyOauthTokenPaths()) {
+    this.#tokenPaths = Array.isArray(tokenPaths) ? tokenPaths : [tokenPaths];
   }
 
   get boundId(): string | undefined {
@@ -92,17 +104,17 @@ export class AgyAccountTracker {
 
   /** Capture initial or post-reset baseline without emitting a switch. */
   async syncBaseline(): Promise<string | undefined> {
-    const fp = await readAgyAccountFingerprint(this.#tokenPath);
+    const fp = await readAgyAccountFingerprint(this.#tokenPaths);
     if (fp) this.#boundId = fp.id;
     return this.#boundId;
   }
 
   /**
-   * Check whether the on-disk credential belongs to a different account than
+   * Check whether any on-disk credential switched to a different account than
    * the currently bound driver. First observation initializes the baseline.
    */
   async detectSwitch(): Promise<AgyAccountSwitchEvent | undefined> {
-    const fp = await readAgyAccountFingerprint(this.#tokenPath);
+    const fp = await readAgyAccountFingerprint(this.#tokenPaths);
     if (!fp) return undefined;
     if (!this.#boundId) {
       this.#boundId = fp.id;
