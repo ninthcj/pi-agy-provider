@@ -255,6 +255,11 @@ export interface AntigravityRuntimeShape {
     { methodId: string; methodName?: string; authMethods: AcpAuthMethod[] },
     AntigravityRuntimeError
   >;
+  readonly forkSession: (options: {
+    readonly conversationId: string;
+    readonly cwd?: string;
+    readonly signal?: AbortSignal;
+  }) => Effect.Effect<string | undefined, AntigravityRuntimeClosedError>;
   readonly close: Effect.Effect<void, AntigravityRuntimeClosedError>;
 }
 
@@ -949,6 +954,24 @@ const makeRuntime = (
                       message: cause instanceof Error ? cause.message : String(cause),
                       stderr: "",
                     }),
+            }),
+          ),
+        ),
+
+      forkSession: (options) =>
+        ensureOpen.pipe(
+          Effect.andThen(
+            Effect.promise(async () => {
+              if (!executor.forkSession) return undefined;
+              try {
+                return await executor.forkSession({
+                  conversationId: options.conversationId,
+                  cwd: options.cwd ?? cwd ?? process.cwd(),
+                  signal: options.signal,
+                });
+              } catch {
+                return undefined;
+              }
             }),
           ),
         ),

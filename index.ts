@@ -154,6 +154,7 @@ import {
   AGY_CONVERSATION_STATE_ENTRY,
   AGY_GOAL_STATE_ENTRY,
   agyConversationExists,
+  forkableAgyConversation,
   restorableAgyConversation,
   restorableAgyGoalState,
   type PersistedAgyConversation,
@@ -2598,11 +2599,35 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
             BRIDGE_ENABLED ? mcpConfig.serverName : undefined,
           )
         : undefined;
-    const compatibleRestore =
+    let compatibleRestore =
       restored &&
       (await agyConversationExists(restored.conversationId))
         ? restored
         : undefined;
+    let nativeForkedState: PersistedAgyConversation | undefined;
+    if (!compatibleRestore && event.reason === "fork" && ctx.model?.provider === "antigravity") {
+      const forkable = forkableAgyConversation(
+        ctx.sessionManager.getBranch(),
+        ctx.sessionManager.getSessionId(),
+        ctx.cwd,
+        getToolMode(),
+        BRIDGE_ENABLED ? mcpConfig.serverName : undefined,
+      );
+      if (forkable && (await agyConversationExists(forkable.conversationId))) {
+        const forkedConversationId = await runAntigravity(
+          runtime,
+          service.forkSession({ conversationId: forkable.conversationId, cwd: ctx.cwd }),
+        ).catch(() => undefined);
+        if (forkedConversationId) {
+          nativeForkedState = {
+            ...forkable,
+            sessionId: ctx.sessionManager.getSessionId(),
+            conversationId: forkedConversationId,
+          };
+          compatibleRestore = nativeForkedState;
+        }
+      }
+    }
     const previousConversationId = await captureActiveConversationId();
     // Rebuild from Pi history when no compatible conversation can be restored
     // (e.g. tool mode changed or context-changing entries followed the marker).
@@ -2628,6 +2653,9 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
       );
       observedContextTokens = compatibleRestore.contextTokens;
       persistedConversationKey = conversationStateKey(compatibleRestore);
+      if (nativeForkedState) {
+        pi.appendEntry(AGY_CONVERSATION_STATE_ENTRY, nativeForkedState);
+      }
       await syncSessionNameToAgy(ctx, compatibleRestore.conversationId);
     } else {
       observedContextTokens = undefined;

@@ -20,7 +20,11 @@ import {
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { killAgyTree, trackAgyChild, untrackAgyChild } from "./agy-children.ts";
-import { getAgyBinary } from "./agy-diagnostics.ts";
+import {
+  checkAgyBinary,
+  getAgyBinary,
+  supportsAgyUsageSubcommand,
+} from "./agy-diagnostics.ts";
 
 export const USAGE_TIMEOUT_MS = 30_000;
 /** Cached quota younger than this displays immediately without auto-refreshing in background. */
@@ -276,10 +280,15 @@ export function formatAgyUsageReport(report: AgyUsageReport, now: Date = new Dat
     .join("\n\n");
 }
 
-export function buildAgyUsageArgs(timeoutMs = USAGE_TIMEOUT_MS): string[] {
+export function buildAgyUsageArgs(
+  timeoutMs = USAGE_TIMEOUT_MS,
+  useSubcommand = false,
+): string[] {
+  if (useSubcommand) {
+    return ["usage", "--json"];
+  }
   const timeout = Math.max(1, Math.ceil(timeoutMs / 1000));
-  // Slash expansion is the whole point: do NOT pass --disable-slash-commands.
-  // --print consumes the next token as the prompt, so /usage must follow it.
+  // Legacy fallback for agy < 1.5.22: slash expansion in print mode.
   return ["--print", "/usage", "--output-format", "json", "--print-timeout", `${timeout}s`];
 }
 
@@ -437,13 +446,27 @@ function runRawAgyUsageFetch(
   cachePath: string,
 ): Promise<AgyUsageReport> {
   return (async () => {
-    const binary = options.binary ?? (options.execFileOverride ? "agy" : await getAgyBinary());
+    let binary = options.binary;
+    let useSubcommand = false;
+    if (!binary && !options.execFileOverride) {
+      const checked = await checkAgyBinary();
+      if (checked.ok) {
+        binary = checked.binary;
+        useSubcommand = Boolean(
+          checked.development || supportsAgyUsageSubcommand(checked.version),
+        );
+      } else {
+        binary = await getAgyBinary();
+      }
+    } else if (!binary) {
+      binary = "agy";
+    }
     const timeoutMs = options.timeoutMs ?? USAGE_TIMEOUT_MS;
     const run = options.execFileOverride ?? defaultExec;
     const report = await new Promise<AgyUsageReport>((resolve, reject) => {
       run(
         binary,
-        buildAgyUsageArgs(timeoutMs),
+        buildAgyUsageArgs(timeoutMs, useSubcommand),
         { timeout: timeoutMs, signal, encoding: "utf8", maxBuffer: 1024 * 1024 },
         (error, stdout, stderr) => {
           if (error) {

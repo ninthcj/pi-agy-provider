@@ -263,8 +263,8 @@ test("driver mode normalizes aliases, persists under antigravity.driver, and swi
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, "settings.json");
 
-  // Default driver mode (with no env override and no saved setting) is stream-json
-  assert.equal(resolveAgyDriverMode({ PI_CODING_AGENT_DIR: dir }), "stream-json");
+  // Default driver mode (with no env override and no saved setting) is acp
+  assert.equal(resolveAgyDriverMode({ PI_CODING_AGENT_DIR: dir }), "acp");
 
   await writeFile(
     file,

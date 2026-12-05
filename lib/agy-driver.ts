@@ -126,6 +126,11 @@ export interface AgyTurnExecutor {
     cwd?: string;
     signal?: AbortSignal;
   }): Promise<{ methodId: string; methodName?: string; authMethods: AcpAuthMethod[] }>;
+  forkSession?(options: {
+    conversationId: string;
+    cwd: string;
+    signal?: AbortSignal;
+  }): Promise<string | undefined>;
 }
 
 interface ActiveTurn {
@@ -1540,7 +1545,7 @@ function configuredDriverMode(env: NodeJS.ProcessEnv): string | undefined {
 }
 
 export function resolveAgyDriverMode(env: NodeJS.ProcessEnv = process.env): AgyDriverMode {
-  return normalizeAgyDriverMode(configuredDriverMode(env)) ?? "stream-json";
+  return normalizeAgyDriverMode(configuredDriverMode(env)) ?? "acp";
 }
 
 export function createAgyTurnExecutorForMode(mode: AgyDriverMode): AgyTurnExecutor {
@@ -1560,7 +1565,7 @@ export class SwitchableAgyTurnExecutor implements AgyTurnExecutor {
   #createExecutor: (mode: AgyDriverMode) => AgyTurnExecutor;
 
   constructor(
-    initialMode: AgyDriverMode = "stream-json",
+    initialMode: AgyDriverMode = "acp",
     options?: { createExecutor?: (mode: AgyDriverMode) => AgyTurnExecutor },
   ) {
     this.#createExecutor = options?.createExecutor ?? createAgyTurnExecutorForMode;
@@ -1627,6 +1632,15 @@ export class SwitchableAgyTurnExecutor implements AgyTurnExecutor {
       throw new Error(`Driver mode "${this.#mode}" does not support ACP authentication.`);
     }
     return this.#current.authenticate(options);
+  }
+
+  async forkSession(options: {
+    conversationId: string;
+    cwd: string;
+    signal?: AbortSignal;
+  }): Promise<string | undefined> {
+    if (!this.#current.forkSession) return undefined;
+    return this.#current.forkSession(options);
   }
 }
 

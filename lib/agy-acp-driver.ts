@@ -289,6 +289,38 @@ export class AgyAcpDriverSession implements AgyTurnExecutor {
     return res;
   }
 
+  async forkSession(options: {
+    conversationId: string;
+    cwd: string;
+    signal?: AbortSignal;
+  }): Promise<string | undefined> {
+    if (this.#shutdown || this.#legacyDriver) return undefined;
+    const binaryInfo = await checkAgyBinary();
+    if (!binaryInfo.ok) return undefined;
+    const sem = valid(binaryInfo.version);
+    if (!binaryInfo.development && (!sem || !gte(sem, MIN_ACP_AGY_VERSION))) {
+      return undefined;
+    }
+    if (!this.#child || !this.#client) {
+      this.#spawnProcess({
+        binary: binaryInfo.binary,
+        binaryVersion: binaryInfo.version,
+        binaryRevision: binaryInfo.revision,
+        cwd: options.cwd,
+      });
+    }
+    await this.#client!.initialize(options.signal);
+    if (!this.#client!.supportsSessionFork()) return undefined;
+    const forked = await this.#client!.forkSession(
+      { sessionId: options.conversationId, cwd: options.cwd },
+      options.signal,
+    );
+    // Release the idle in-memory handle so the first turn resumes with live MCP bridge servers.
+    await this.#client!.closeSession(forked.sessionId, options.signal);
+    this.#captureSessionModels(forked);
+    return forked.sessionId;
+  }
+
   async close(reason: AgyExecutorCloseReason, cause?: AgyRecycleCause): Promise<void> {
     if (reason === "shutdown") this.#shutdown = true;
     if (this.#legacyDriver) {

@@ -163,20 +163,12 @@ export function parsePersistedAgyState(value: unknown): PersistedAgyState | unde
   };
 }
 
-/**
- * Find a conversation that exactly owns the active Pi session branch.
- *
- * Forked session files inherit custom entries but receive a new session id, so
- * they cannot resume the same mutable agy conversation. Likewise, any Pi
- * context-changing entry after the state marker makes it stale. Harmless
- * labels, UI-only custom entries, and session metadata may follow it.
- */
-export function restorableAgyConversation(
+function findCompatibleTipConversation(
   branch: readonly SessionEntry[],
-  sessionId: string,
   cwd: string,
-  toolMode: AgyToolMode = "native",
-  bridgeServer?: string,
+  toolMode: AgyToolMode,
+  bridgeServer: string | undefined,
+  sessionIdCheck: (markerSessionId: string) => boolean,
 ): PersistedAgyConversation | undefined {
   for (let index = branch.length - 1; index >= 0; index -= 1) {
     const entry = branch[index];
@@ -192,7 +184,7 @@ export function restorableAgyConversation(
     // must not accidentally resurrect an older conversation.
     if (!state || state.kind === "reset") return undefined;
     if ((state.toolMode ?? "native") !== toolMode) return undefined;
-    if (state.sessionId !== sessionId || state.cwd !== cwd) return undefined;
+    if (!sessionIdCheck(state.sessionId) || state.cwd !== cwd) return undefined;
     // In Pi tool mode, prepareAgyConversationBridgeMetadata rebinds
     // trajectory_metadata_blob to the current instance's pi-tools-* agent and
     // bridge workspace before spawning, so server rotation across /reload or
@@ -239,6 +231,52 @@ export function restorableAgyConversation(
     return state;
   }
   return undefined;
+}
+
+/**
+ * Find a conversation that exactly owns the active Pi session branch.
+ *
+ * Forked session files inherit custom entries but receive a new session id, so
+ * they cannot resume the same mutable agy conversation. Likewise, any Pi
+ * context-changing entry after the state marker makes it stale. Harmless
+ * labels, UI-only custom entries, and session metadata may follow it.
+ */
+export function restorableAgyConversation(
+  branch: readonly SessionEntry[],
+  sessionId: string,
+  cwd: string,
+  toolMode: AgyToolMode = "native",
+  bridgeServer?: string,
+): PersistedAgyConversation | undefined {
+  return findCompatibleTipConversation(
+    branch,
+    cwd,
+    toolMode,
+    bridgeServer,
+    (markerSessionId) => markerSessionId === sessionId,
+  );
+}
+
+/**
+ * Find a parent conversation at the exact tip of a newly forked Pi session branch
+ * (`markerSessionId !== forkedSessionId`, with no trailing context-changing entries)
+ * that can be cloned natively via ACP `session/fork` (`agy >= 1.5.23`) instead of
+ * replaying text history.
+ */
+export function forkableAgyConversation(
+  branch: readonly SessionEntry[],
+  forkedSessionId: string,
+  cwd: string,
+  toolMode: AgyToolMode = "native",
+  bridgeServer?: string,
+): PersistedAgyConversation | undefined {
+  return findCompatibleTipConversation(
+    branch,
+    cwd,
+    toolMode,
+    bridgeServer,
+    (markerSessionId) => markerSessionId !== forkedSessionId,
+  );
 }
 
 export function parsePersistedAgyGoalState(value: unknown): PersistedAgyGoalState | undefined {

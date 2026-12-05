@@ -403,35 +403,21 @@ export async function computeAgyToolDiff(
   const replacementContent = pickString(args, REPLACEMENT_CONTENT_KEYS);
   const startLine = pickNumber(args, START_LINE_KEYS);
 
-  if (tool === "replace_file_content" || tool === "edit_file" || tool === "sed_file") {
-    // 1. Try computing precise diff from full file on disk
-    const diskDiff = await computeSingleReplaceDiff(
-      filePath,
-      targetContent ?? "",
-      replacementContent ?? "",
-      cwd,
-    );
-    if (diskDiff) return diskDiff;
+  const multiEdits = (args.Edits ??
+    args.edits ??
+    args.replacements ??
+    args.chunks ??
+    args.ReplacementChunks) as Array<Record<string, unknown>> | undefined;
 
-    // 2. Try extracting unified diff block produced by agy tool execution
-    const block = extractDiffBlock(output) ?? extractTranscriptDiffBlock(conversationId, stepId);
-    if (block) {
-      const formatted = formatUnifiedDiffAsPiDiff(block);
-      if (formatted) return formatted;
-    }
-
-    // 3. Fallback: direct diff if target and replacement are clean (not corrupted)
-    if (targetContent !== undefined && replacementContent !== undefined) {
-      return computeDirectReplaceDiff(targetContent, replacementContent, startLine);
-    }
-  }
-
-  if (tool === "multi_replace_file_content") {
-    const edits = (args.replacements ?? args.chunks ?? args.edits) as
-      | Array<Record<string, unknown>>
-      | undefined;
-    if (Array.isArray(edits)) {
-      const diskDiff = await computeMultiEditDiff(filePath, edits, cwd);
+  if (
+    tool === "replace_file_content" ||
+    tool === "edit_file" ||
+    tool === "sed_file" ||
+    tool === "multi_replace_file_content"
+  ) {
+    // 1. Try computing precise diff from full file on disk (multi-edit or single-edit)
+    if (Array.isArray(multiEdits) && multiEdits.length > 0) {
+      const diskDiff = await computeMultiEditDiff(filePath, multiEdits, cwd);
       if (diskDiff) return diskDiff;
     } else if (targetContent !== undefined || replacementContent !== undefined) {
       const diskDiff = await computeSingleReplaceDiff(
@@ -443,12 +429,18 @@ export async function computeAgyToolDiff(
       if (diskDiff) return diskDiff;
     }
 
+    // 2. Try extracting unified diff block produced by agy tool execution
     const block = extractDiffBlock(output) ?? extractTranscriptDiffBlock(conversationId, stepId);
     if (block) {
       const formatted = formatUnifiedDiffAsPiDiff(block);
       if (formatted) return formatted;
     }
 
+    // 3. Fallback: direct diff per hunk/edit when disk file is absent or already mutated
+    if (Array.isArray(multiEdits) && multiEdits.length > 0) {
+      const directMulti = computeDirectMultiEditDiff(multiEdits);
+      if (directMulti) return directMulti;
+    }
     if (targetContent !== undefined && replacementContent !== undefined) {
       return computeDirectReplaceDiff(targetContent, replacementContent, startLine);
     }
@@ -615,6 +607,21 @@ async function computeWriteToFileDiff(
   } catch {
     return undefined;
   }
+}
+
+function computeDirectMultiEditDiff(edits: Array<Record<string, unknown>>): string | undefined {
+  const parts: string[] = [];
+  for (const edit of edits) {
+    if (!edit || typeof edit !== "object") continue;
+    const target = pickString(edit, TARGET_CONTENT_KEYS);
+    const replacement = pickString(edit, REPLACEMENT_CONTENT_KEYS);
+    const startLine = pickNumber(edit, START_LINE_KEYS);
+    if (target !== undefined || replacement !== undefined) {
+      const chunkDiff = computeDirectReplaceDiff(target ?? "", replacement ?? "", startLine);
+      if (chunkDiff) parts.push(chunkDiff);
+    }
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
 async function computeMultiEditDiff(

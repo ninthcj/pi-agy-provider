@@ -8,14 +8,18 @@ import which from "which";
 import { killAgyTree, trackAgyChild, untrackAgyChild } from "./agy-children.ts";
 
 export const MIN_AGY_VERSION = "1.1.22";
-/** Soft target: includes ACP session/cancel, subagent approval, -32002 missing-session, Orchestrator Planner/Executor settings, ACP MCP/read tool outputs, and `agy conversations` through agy 1.5.20. */
-export const RECOMMENDED_AGY_VERSION = "1.5.20";
+/** Soft target: includes ACP session/fork & -32002 missing-session, `agy usage` subcommand, multi-edit `edit_file`, Orchestrator settings, and background-resume/swarm fixes through agy 1.5.24. */
+export const RECOMMENDED_AGY_VERSION = "1.5.24";
 export const AGY_UPDATE_STEPS_MIN_VERSION = "1.5.16";
+export const AGY_USAGE_SUBCOMMAND_MIN_VERSION = "1.5.22";
 export function isBelowRecommendedAgy(version: string | undefined): boolean {
   return Boolean(version && valid(version) && !gte(version, RECOMMENDED_AGY_VERSION));
 }
 export function supportsAgyUpdateSteps(version: string | undefined): boolean {
   return Boolean(version && valid(version) && gte(version, AGY_UPDATE_STEPS_MIN_VERSION));
+}
+export function supportsAgyUsageSubcommand(version: string | undefined): boolean {
+  return Boolean(version && valid(version) && gte(version, AGY_USAGE_SUBCOMMAND_MIN_VERSION));
 }
 export const AGY_VERSION_TIMEOUT_MS = 5_000;
 const DIAGNOSTIC_LIMIT = 8_192;

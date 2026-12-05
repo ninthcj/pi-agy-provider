@@ -80,6 +80,14 @@ export interface AcpInitializeResponse {
       resume?: Record<string, unknown>;
       close?: Record<string, unknown>;
       load?: Record<string, unknown>;
+      fork?: Record<string, unknown>;
+      additionalDirectories?: Record<string, unknown>;
+    };
+    session_capabilities?: {
+      resume?: Record<string, unknown>;
+      close?: Record<string, unknown>;
+      load?: Record<string, unknown>;
+      fork?: Record<string, unknown>;
       additionalDirectories?: Record<string, unknown>;
     };
     _meta?: {
@@ -1529,6 +1537,13 @@ export class AgyAcpClient {
     );
   }
 
+  supportsSessionFork(): boolean {
+    return Boolean(
+      this.#initResult?.agentCapabilities?.sessionCapabilities?.fork ||
+        this.#initResult?.agentCapabilities?.session_capabilities?.fork,
+    );
+  }
+
   getAuthMethods(): AcpAuthMethod[] {
     const raw = this.#initResult?.authMethods;
     if (!Array.isArray(raw)) return [];
@@ -1651,6 +1666,47 @@ export class AgyAcpClient {
       });
       return this.mergeSessionState(options.sessionId, decodeAcpSessionState(raw));
     }
+  }
+
+  async forkSession(
+    options: {
+      sessionId: string;
+      cwd: string;
+      additionalDirectories?: string[];
+      systemPromptAppend?: string;
+      mcpServers?: AcpMcpHttpServer[];
+    },
+    signal?: AbortSignal,
+  ): Promise<AcpNewSessionResponse> {
+    await this.initialize(signal);
+    if (!this.supportsSessionFork()) {
+      throw new Error("ACP session/fork is not supported by this agy version");
+    }
+    const params: Record<string, unknown> = {
+      sessionId: options.sessionId,
+      cwd: options.cwd,
+      mcpServers: options.mcpServers ?? [],
+    };
+    if (options.additionalDirectories?.length && this.supportsAdditionalDirectories()) {
+      params.additionalDirectories = options.additionalDirectories;
+    }
+    if (options.systemPromptAppend && this.supportsSystemPromptAppend()) {
+      params._meta = {
+        antigravity: {
+          systemPrompt: { append: options.systemPromptAppend },
+        },
+      };
+    }
+    const raw = await this.request<Record<string, unknown>>("session/fork", params, {
+      timeoutMs: DEFAULT_RPC_TIMEOUT_MS,
+      signal,
+    });
+    const sessionId = typeof raw?.sessionId === "string" ? raw.sessionId.trim() : "";
+    if (!sessionId) {
+      throw new Error("Invalid ACP session/fork response: missing sessionId");
+    }
+    const state = this.mergeSessionState(sessionId, decodeAcpSessionState(raw));
+    return { sessionId, ...state };
   }
 
   async closeSession(sessionId: string, signal?: AbortSignal): Promise<void> {
