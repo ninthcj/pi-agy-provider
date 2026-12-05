@@ -202,6 +202,7 @@ test("Pi tool agent scopes MCP to its bridge and removes only its own configurat
   assert.equal(EAGER_PI_BRIDGE_TOOLS_CONFIG.pi__codemode?.eager, true);
   assert.equal(definition.mainAgent, true);
   assert.equal(definition.inheritCustomizations, false);
+  assert.equal(definition.excludeDefaultComponents, true);
   assert.deepEqual(definition.mcpServers, [
     {
       name: bridge.serverName,
