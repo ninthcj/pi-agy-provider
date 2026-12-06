@@ -83,6 +83,7 @@ export function createPiToolsAgent(
         mainAgent: true,
         subagent: false,
         inheritCustomizations: false,
+        excludeDefaultComponents: true,
         tools: piToolsAgentNativeTools(options?.includeUpdateSteps),
         mcpServers: [
           {
@@ -162,6 +163,7 @@ export async function ensureReadOnlyAgyAgent(
     mainAgent: true,
     subagent: false,
     inheritCustomizations: false,
+    excludeDefaultComponents: true,
     tools: kind === "notools" ? [] : [...PI_READ_ONLY_AGENT_TOOLS],
   };
   const body =
