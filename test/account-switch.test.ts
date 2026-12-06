@@ -23,7 +23,7 @@ test("AgyAccountTracker ignores same-account access_token refresh and detects re
         id_token: fakeJwt({ sub: "111", email: "a@example.com" }),
       }),
     );
-    const tracker = new AgyAccountTracker(tokenFile);
+    const tracker = new AgyAccountTracker(tokenFile, null);
     assert.equal(await tracker.syncBaseline(), "sub:111");
 
     // Same account refreshes access_token (file mtime changes, sub stays identical)
@@ -68,7 +68,7 @@ test("readAgyAccountFingerprint falls back to hashed refresh_token when id_token
   const tokenFile = path.join(dir, "oauth.json");
   try {
     await writeFile(tokenFile, JSON.stringify({ token: { refresh_token: "secret-rt-1" } }));
-    const fp1 = await readAgyAccountFingerprint(tokenFile);
+    const fp1 = await readAgyAccountFingerprint(tokenFile, null);
     assert.ok(fp1?.id.startsWith("rt:"));
     assert.ok(!fp1!.id.includes("secret-rt-1"));
   } finally {

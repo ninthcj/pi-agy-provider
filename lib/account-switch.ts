@@ -23,6 +23,10 @@ export function defaultAgyOauthTokenPaths(): string[] {
   ];
 }
 
+export function defaultAgyAppStoragePath(): string {
+  return path.join(homedir(), ".config", "Antigravity", "app_storage.json");
+}
+
 function decodeJwtPayload(jwt: string): Record<string, unknown> | undefined {
   const parts = jwt.split(".");
   if (parts.length < 2 || !parts[1]) return undefined;
@@ -43,6 +47,7 @@ function decodeJwtPayload(jwt: string): Record<string, unknown> | undefined {
  */
 export async function readAgyAccountFingerprint(
   tokenPaths: string | string[] = defaultAgyOauthTokenPaths(),
+  appStoragePath: string | null = defaultAgyAppStoragePath(),
 ): Promise<AgyAccountFingerprint | undefined> {
   const paths = Array.isArray(tokenPaths) ? tokenPaths : [tokenPaths];
   const ids: string[] = [];
@@ -82,6 +87,22 @@ export async function readAgyAccountFingerprint(
       }
     }
   }
+  if (appStoragePath) {
+    try {
+      const raw = await readFile(appStoragePath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const user = (parsed as Record<string, unknown>)["agy.onboarding.lastLoginUsername"];
+        if (typeof user === "string" && user.trim().length > 0) {
+          const clean = user.trim();
+          ids.push(`app:${clean}`);
+          if (!email) email = clean;
+        }
+      }
+    } catch {
+      // Missing or partial write — ignore cleanly
+    }
+  }
   if (ids.length === 0) return undefined;
   return { id: ids.join("|"), ...(email ? { email } : {}) };
 }
@@ -93,9 +114,14 @@ export async function readAgyAccountFingerprint(
 export class AgyAccountTracker {
   #boundId: string | undefined;
   readonly #tokenPaths: string[];
+  readonly #appStoragePath: string | null;
 
-  constructor(tokenPaths: string | string[] = defaultAgyOauthTokenPaths()) {
+  constructor(
+    tokenPaths: string | string[] = defaultAgyOauthTokenPaths(),
+    appStoragePath: string | null = defaultAgyAppStoragePath(),
+  ) {
     this.#tokenPaths = Array.isArray(tokenPaths) ? tokenPaths : [tokenPaths];
+    this.#appStoragePath = appStoragePath;
   }
 
   get boundId(): string | undefined {
@@ -104,7 +130,7 @@ export class AgyAccountTracker {
 
   /** Capture initial or post-reset baseline without emitting a switch. */
   async syncBaseline(): Promise<string | undefined> {
-    const fp = await readAgyAccountFingerprint(this.#tokenPaths);
+    const fp = await readAgyAccountFingerprint(this.#tokenPaths, this.#appStoragePath);
     if (fp) this.#boundId = fp.id;
     return this.#boundId;
   }
@@ -114,7 +140,7 @@ export class AgyAccountTracker {
    * the currently bound driver. First observation initializes the baseline.
    */
   async detectSwitch(): Promise<AgyAccountSwitchEvent | undefined> {
-    const fp = await readAgyAccountFingerprint(this.#tokenPaths);
+    const fp = await readAgyAccountFingerprint(this.#tokenPaths, this.#appStoragePath);
     if (!fp) return undefined;
     if (!this.#boundId) {
       this.#boundId = fp.id;
