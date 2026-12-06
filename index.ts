@@ -1385,7 +1385,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
   let accountSwitchInFlight = false;
   let stopAccountWatcher: (() => void) | undefined;
   let idleDriverReleaseTimer: ReturnType<typeof setTimeout> | undefined;
-  const IDLE_DRIVER_RELEASE_MS = 5 * 60_000;
+  const IDLE_DRIVER_RELEASE_MS = 60_000;
 
   function clearIdleDriverReleaseTimer(): void {
     if (idleDriverReleaseTimer) clearTimeout(idleDriverReleaseTimer);
