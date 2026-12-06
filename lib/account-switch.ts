@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { watch as fsWatch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -157,4 +158,69 @@ export class AgyAccountTracker {
   acknowledge(nextId: string): void {
     this.#boundId = nextId;
   }
+}
+
+/**
+ * Watch parent directories of Antigravity credential/storage files so idle Pi
+ * sessions wake immediately on external account switches and release their
+ * warm `agy acp` child process. Unref'd so it never blocks process exit.
+ */
+export function watchAgyAccountChanges(
+  onChange: () => void,
+  options?: {
+    tokenPaths?: string[];
+    appStoragePath?: string | null;
+    debounceMs?: number;
+  },
+): () => void {
+  const tokenPaths = options?.tokenPaths ?? defaultAgyOauthTokenPaths();
+  const appStoragePath =
+    options?.appStoragePath === undefined ? defaultAgyAppStoragePath() : options.appStoragePath;
+  const debounceMs = options?.debounceMs ?? 300;
+  const watchedFiles = new Set<string>(
+    [...tokenPaths, ...(appStoragePath ? [appStoragePath] : [])].map((p) => path.resolve(p)),
+  );
+  const dirs = new Set<string>(Array.from(watchedFiles, (p) => path.dirname(p)));
+  const watchers: FSWatcher[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      onChange();
+    }, debounceMs);
+    timer.unref?.();
+  };
+
+  for (const dir of dirs) {
+    try {
+      const w = fsWatch(dir, { persistent: false }, (_eventType, filename) => {
+        if (!filename) {
+          schedule();
+          return;
+        }
+        const full = path.resolve(dir, filename.toString());
+        if (watchedFiles.has(full)) schedule();
+      });
+      w.on("error", () => {
+        // Best-effort watcher — never crash the host session.
+      });
+      watchers.push(w);
+    } catch {
+      // Directory may not exist yet — ignore cleanly.
+    }
+  }
+
+  return () => {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    for (const w of watchers) {
+      try {
+        w.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
 }

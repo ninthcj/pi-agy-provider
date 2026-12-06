@@ -26,7 +26,7 @@
 //   /clear          clear agy conversation and start a new Pi session
 //   /rename         alias for /name (set session display name and sync to agy)
 
-import { AgyAccountTracker } from "./lib/account-switch.ts";
+import { AgyAccountTracker, watchAgyAccountChanges } from "./lib/account-switch.ts";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -1383,6 +1383,42 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
   let agyAgentActive = false;
   const accountTracker = new AgyAccountTracker();
   let accountSwitchInFlight = false;
+  let stopAccountWatcher: (() => void) | undefined;
+  let idleDriverReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+  const IDLE_DRIVER_RELEASE_MS = 5 * 60_000;
+
+  function clearIdleDriverReleaseTimer(): void {
+    if (idleDriverReleaseTimer) clearTimeout(idleDriverReleaseTimer);
+    idleDriverReleaseTimer = undefined;
+  }
+
+  function scheduleIdleDriverRelease(): void {
+    clearIdleDriverReleaseTimer();
+    idleDriverReleaseTimer = setTimeout(() => {
+      idleDriverReleaseTimer = undefined;
+      if (agyAgentActive || hasRunningSubagent() || accountSwitchInFlight) return;
+      void (async () => {
+        try {
+          const snap = await runAntigravity(runtime, service.snapshot);
+          if (!snap.pid) return;
+          await runAntigravity(runtime, service.reset);
+          void accountTracker.syncBaseline();
+        } catch {
+          // Best-effort idle release
+        }
+      })();
+    }, IDLE_DRIVER_RELEASE_MS);
+    idleDriverReleaseTimer.unref?.();
+  }
+
+  function ensureAccountWatcher(): void {
+    if (stopAccountWatcher) return;
+    stopAccountWatcher = watchAgyAccountChanges(() => {
+      const ctx = activeSessionCtx;
+      if (!ctx || agyAgentActive || hasRunningSubagent()) return;
+      void reconcileAccountSwitch(ctx).catch(() => {});
+    });
+  }
 
   async function reconcileAccountSwitch(ctx: ExtensionContext): Promise<boolean> {
     if (accountSwitchInFlight || agyAgentActive || hasRunningSubagent()) return false;
@@ -2302,6 +2338,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
       updateOrchestrationStatus(ctx.ui);
     }
     agyAgentActive = true;
+    clearIdleDriverReleaseTimer();
     void syncSessionNameToAgy(ctx).catch(() => {});
     updateAgyTasksWidget();
     reconcileWidgetPolling();
@@ -2492,6 +2529,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
         );
       }
     }
+    scheduleIdleDriverRelease();
     if (currentCache.source === "fallback") {
       const acpModels = await getWarmAcpDiscoveredModels();
       if (acpModels?.length) {
@@ -2602,6 +2640,7 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
   pi.on("session_start", async (event, ctx: ExtensionContext) => {
     activeSessionCtx = ctx;
     void accountTracker.syncBaseline();
+    ensureAccountWatcher();
     const entriesProbe = probeCtx(() =>
       typeof ctx.sessionManager.getEntries === "function"
         ? ctx.sessionManager.getEntries()
@@ -2930,6 +2969,9 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
     }
     if (sessionNamePollTimer) clearInterval(sessionNamePollTimer);
     sessionNamePollTimer = undefined;
+    clearIdleDriverReleaseTimer();
+    stopAccountWatcher?.();
+    stopAccountWatcher = undefined;
     activeSessionCtx = undefined;
     agyAgentActive = false;
     if (widgetPollTimer) clearInterval(widgetPollTimer);
