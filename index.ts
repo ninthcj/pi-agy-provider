@@ -2471,13 +2471,23 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
         msg.content.length === 0 &&
         (msg.usage?.output ?? 0) === 0 &&
         (msg.usage?.input ?? 0) === 0;
-      if (isSilentEmpty) {
+      const errText = typeof msg?.errorMessage === "string" ? msg.errorMessage : "";
+      const isAuthOrQuotaError =
+        msg &&
+        msg.provider === "antigravity" &&
+        msg.stopReason === "error" &&
+        /\b(429|401|403|quota|resource_exhausted|rate[_\s-]?limit|unauthorized|unauthenticated|invalid_grant|expired)\b/i.test(
+          errText,
+        );
+      if (isSilentEmpty || isAuthOrQuotaError) {
         const previousConversationId = await captureActiveConversationId();
         await runAntigravity(runtime, service.reset);
         detachConversationMetadata(previousConversationId);
         appendConversationReset(ctx);
+        void accountTracker.syncBaseline();
+        const reason = isSilentEmpty ? "0-token empty reply (stuck agy session)" : "quota/auth error";
         ctx.ui.notify(
-          "antigravity: detected 0-token empty reply (stuck agy session); driver reset cleanly — Pi history preserved, resend to continue.",
+          `antigravity: ${reason}; driver reset cleanly so next turn picks up fresh credentials (Pi history preserved).`,
           "warning",
         );
       }
