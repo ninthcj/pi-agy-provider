@@ -1384,32 +1384,6 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
   const accountTracker = new AgyAccountTracker();
   let accountSwitchInFlight = false;
   let stopAccountWatcher: (() => void) | undefined;
-  let idleDriverReleaseTimer: ReturnType<typeof setTimeout> | undefined;
-  const IDLE_DRIVER_RELEASE_MS = 60_000;
-
-  function clearIdleDriverReleaseTimer(): void {
-    if (idleDriverReleaseTimer) clearTimeout(idleDriverReleaseTimer);
-    idleDriverReleaseTimer = undefined;
-  }
-
-  function scheduleIdleDriverRelease(): void {
-    clearIdleDriverReleaseTimer();
-    idleDriverReleaseTimer = setTimeout(() => {
-      idleDriverReleaseTimer = undefined;
-      if (agyAgentActive || hasRunningSubagent() || accountSwitchInFlight) return;
-      void (async () => {
-        try {
-          const snap = await runAntigravity(runtime, service.snapshot);
-          if (!snap.pid) return;
-          await runAntigravity(runtime, service.reset);
-          void accountTracker.syncBaseline();
-        } catch {
-          // Best-effort idle release
-        }
-      })();
-    }, IDLE_DRIVER_RELEASE_MS);
-    idleDriverReleaseTimer.unref?.();
-  }
 
   function ensureAccountWatcher(): void {
     if (stopAccountWatcher) return;
@@ -2338,7 +2312,6 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
       updateOrchestrationStatus(ctx.ui);
     }
     agyAgentActive = true;
-    clearIdleDriverReleaseTimer();
     void syncSessionNameToAgy(ctx).catch(() => {});
     updateAgyTasksWidget();
     reconcileWidgetPolling();
@@ -2529,7 +2502,6 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
         );
       }
     }
-    scheduleIdleDriverRelease();
     if (currentCache.source === "fallback") {
       const acpModels = await getWarmAcpDiscoveredModels();
       if (acpModels?.length) {
@@ -2969,7 +2941,6 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
     }
     if (sessionNamePollTimer) clearInterval(sessionNamePollTimer);
     sessionNamePollTimer = undefined;
-    clearIdleDriverReleaseTimer();
     stopAccountWatcher?.();
     stopAccountWatcher = undefined;
     activeSessionCtx = undefined;
