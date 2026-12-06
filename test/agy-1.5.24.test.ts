@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import {
+  getBtwModelCompletions,
+  parseBtwModelArgs,
+  resolveBtwModelQuery,
+} from "../extensions/btw.ts";
 import { AgyAcpClient } from "../lib/agy-acp-client.ts";
 import { supportsAgyUsageSubcommand } from "../lib/agy-diagnostics.ts";
 import {
@@ -188,4 +193,49 @@ test("agy 1.5.23: AgyAcpClient.supportsSessionFork and forkSession send `session
   assert.deepEqual(forkCall.params.additionalDirectories, ["/extra"]);
   toServer.end();
   fromServer.end();
+});
+
+test("/btw supports neon, neon1, neon2, neon3, and neon4 aliases and completions", () => {
+  assert.deepEqual(parseBtwModelArgs("neon"), {
+    action: "lookup",
+    query: "neon",
+    thinkingLevel: undefined,
+  });
+  assert.deepEqual(parseBtwModelArgs("neon1"), {
+    action: "lookup",
+    query: "neon",
+    thinkingLevel: "low",
+  });
+  assert.deepEqual(parseBtwModelArgs("neon2"), {
+    action: "lookup",
+    query: "neon",
+    thinkingLevel: "medium",
+  });
+  assert.deepEqual(parseBtwModelArgs("neon3"), {
+    action: "lookup",
+    query: "neon",
+    thinkingLevel: "high",
+  });
+  assert.deepEqual(parseBtwModelArgs("neon4"), {
+    action: "lookup",
+    query: "neon",
+    thinkingLevel: "xhigh",
+  });
+
+  const completions = getBtwModelCompletions("neon").map((item) => item.value);
+  assert.deepEqual(completions, ["neon", "neon1", "neon2", "neon3", "neon4"]);
+
+  const fakeModel = { provider: "antigravity", id: "gemini-4-neon", name: "Gemini 4 Neon" };
+  const resolved = resolveBtwModelQuery(
+    {
+      modelRegistry: {
+        getAvailable: () => [fakeModel],
+        getAll: () => [fakeModel],
+        find: (provider: string, id: string) =>
+          provider === "antigravity" && id === "gemini-4-neon" ? fakeModel : undefined,
+      },
+    } as any,
+    "neon",
+  );
+  assert.equal(resolved?.id, "gemini-4-neon");
 });

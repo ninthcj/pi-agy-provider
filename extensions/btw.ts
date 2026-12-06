@@ -491,6 +491,7 @@ function extractThinking(message: AssistantMessage): string {
 }
 
 const BTW_MODEL_ALIASES: Readonly<Record<string, { id: string; label: string; preferredProvider?: string }>> = {
+  neon: { id: "gemini-4-neon", label: "Gemini 4 Neon", preferredProvider: "antigravity" },
   argon: { id: "gemini-4-argon", label: "Gemini 4 Argon", preferredProvider: "antigravity" },
   flash: { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", preferredProvider: "antigravity" },
   opus: { id: "claude-opus-5-5", label: "Claude Opus 5.5", preferredProvider: "antigravity" },
@@ -559,7 +560,7 @@ function parseSingleBtwModelSpecToken(
   }
 
   const aliasMatch = token.match(
-    /^(argon|flash|opus|sonnet|grok-fast|grok)(?:[-:]?(0|1|2|3|4|off|low|mid|medium|high|xhigh))?$/i,
+    /^(neon|argon|flash|opus|sonnet|grok-fast|grok)(?:[-:]?(0|1|2|3|4|off|low|mid|medium|high|xhigh))?$/i,
   );
   if (aliasMatch) {
     const base = aliasMatch[1]!.toLowerCase();
@@ -604,7 +605,7 @@ function splitBtwModelCommandArgs(args: string): { spec: string; question: strin
   return { spec: firstToken, question: rest };
 }
 
-function parseBtwModelArgs(args: string): ParsedBtwModelCommand {
+export function parseBtwModelArgs(args: string): ParsedBtwModelCommand {
   const trimmed = args.trim();
   if (!trimmed) {
     return { action: "show", interactive: true };
@@ -638,11 +639,11 @@ function parseBtwModelArgs(args: string): ParsedBtwModelCommand {
   return {
     action: "invalid",
     message:
-      "Usage: /btw:model [opus|sonnet|argon|flash|grok][1|2|3] [prompt] | <provider>/<model> [prompt] | clear",
+      "Usage: /btw:model [neon|opus|sonnet|argon|flash|grok][1|2|3|4] [prompt] | <provider>/<model> [prompt] | clear",
   };
 }
 
-function resolveBtwModelQuery(
+export function resolveBtwModelQuery(
   ctx: ExtensionContext | ExtensionCommandContext,
   query: string,
 ): SessionModel | null {
@@ -703,7 +704,7 @@ export type BtwCompletionItem = {
   description: string;
 };
 
-function getBtwModelCompletions(
+export function getBtwModelCompletions(
   argumentPrefix: string,
   ctx?: ExtensionContext | ExtensionCommandContext | null,
 ): BtwCompletionItem[] {
@@ -716,7 +717,7 @@ function getBtwModelCompletions(
     },
   ];
 
-  const aliasOrder = ["flash", "argon", "opus", "sonnet", "grok", "grok-fast"] as const;
+  const aliasOrder = ["neon", "flash", "argon", "opus", "sonnet", "grok", "grok-fast"] as const;
   for (const alias of aliasOrder) {
     const info = BTW_MODEL_ALIASES[alias]!;
     if (alias === "grok-fast") {
@@ -732,11 +733,20 @@ function getBtwModelCompletions(
       label: alias,
       description: `${info.label} (${info.id}) · keep current thinking`,
     });
-    for (const [digit, level] of [
-      ["1", "low"],
-      ["2", "medium"],
-      ["3", "high"],
-    ] as const) {
+    const effortLevels: ReadonlyArray<readonly [string, string]> =
+      alias === "neon"
+        ? [
+            ["1", "low"],
+            ["2", "medium"],
+            ["3", "high"],
+            ["4", "xhigh"],
+          ]
+        : [
+            ["1", "low"],
+            ["2", "medium"],
+            ["3", "high"],
+          ];
+    for (const [digit, level] of effortLevels) {
       items.push({
         value: `${alias}${digit}`,
         label: `${alias}${digit}`,
@@ -3463,7 +3473,7 @@ export default function (pi: ExtensionAPI) {
 
     if (!resolved) {
       const target = parsed.action === "set" ? `${parsed.model.provider}/${parsed.model.id}` : parsed.query;
-      const message = `Unknown model "${target}". Try: flash1..3, argon1..3, opus1..3, sonnet1..3, grok, or clear.`;
+      const message = `Unknown model "${target}". Try: neon1..4, flash1..3, argon1..3, opus1..3, sonnet1..3, grok, or clear.`;
       setOverlayStatus(message, ctx);
       notify(ctx, message, "error");
       return false;
