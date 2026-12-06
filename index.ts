@@ -2455,7 +2455,33 @@ export default function antigravityExtension(pi: ExtensionAPI): void {
       updateAgyTasksWidget();
     }
     await persistConversationState(ctx);
-    await reconcileAccountSwitch(ctx);
+    const switchedAccount = await reconcileAccountSwitch(ctx);
+    if (!switchedAccount && !event.aborted && !hasRunningSubagent() && !probe.stale && probe.value === "antigravity") {
+      const branchProbe = probeCtx(() => ctx.sessionManager.getBranch());
+      const branch = branchProbe.stale ? [] : branchProbe.value;
+      const lastEntry = [...branch].reverse().find(
+        (e: any) => e?.type === "message" && e?.message?.role === "assistant",
+      ) as any;
+      const msg = lastEntry?.message;
+      const isSilentEmpty =
+        msg &&
+        msg.provider === "antigravity" &&
+        msg.stopReason === "stop" &&
+        Array.isArray(msg.content) &&
+        msg.content.length === 0 &&
+        (msg.usage?.output ?? 0) === 0 &&
+        (msg.usage?.input ?? 0) === 0;
+      if (isSilentEmpty) {
+        const previousConversationId = await captureActiveConversationId();
+        await runAntigravity(runtime, service.reset);
+        detachConversationMetadata(previousConversationId);
+        appendConversationReset(ctx);
+        ctx.ui.notify(
+          "antigravity: detected 0-token empty reply (stuck agy session); driver reset cleanly — Pi history preserved, resend to continue.",
+          "warning",
+        );
+      }
+    }
     if (currentCache.source === "fallback") {
       const acpModels = await getWarmAcpDiscoveredModels();
       if (acpModels?.length) {
